@@ -109,6 +109,10 @@ SKY.buildWorld = function buildWorld(seed) {
     };
   });
 
+  // Ring 1 faces the spawn/runway approach due north, so the first hoop
+  // a pilot meets is square-on and registers flying straight at it.
+  rings[0].heading = 0;
+
   // Cargo drop zone on Tidewater: concentric scoring rings on the grass.
   const cargoTarget = { x: 1150, z: -1180, y: 0, radii: [46, 105, 190] };
   cargoTarget.y = heightAt(cargoTarget.x, cargoTarget.z);

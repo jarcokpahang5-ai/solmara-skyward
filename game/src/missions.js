@@ -12,7 +12,7 @@ SKY.MISSIONS = [
     goal: 'Fly through every ring',
     timeLimit: 300,
     fuel: 100,
-    start: { x: 0, y: 170, z: 260, heading: 0, speed: 58, throttle: 0.62 },
+    start: { x: 0, y: 164, z: 340, heading: 0, speed: 64, throttle: 0.68 },
     kind: 'rings',
   },
   {
@@ -22,7 +22,7 @@ SKY.MISSIONS = [
     goal: 'Drop the crate on the target',
     timeLimit: 300,
     fuel: 100,
-    start: { x: -420, y: 230, z: -420, heading: 2.25, speed: 56, throttle: 0.6 },
+    start: { x: -420, y: 230, z: -420, heading: 2.05, speed: 62, throttle: 0.66 },
     kind: 'cargo',
     crates: 3,
   },
@@ -33,7 +33,7 @@ SKY.MISSIONS = [
     goal: '8 rings, then land at home',
     timeLimit: 420,
     fuel: 62,
-    start: { x: 0, y: 16, z: -210, heading: 0, speed: 0, throttle: 0, onGround: true },
+    start: { x: 0, y: 16, z: -210, heading: 0, speed: 0, throttle: 0.38, onGround: true },
     kind: 'patrol',
     ringGoal: 8,
   },
@@ -69,6 +69,9 @@ SKY.newMissionRun = function newMissionRun(mission, world) {
     message: '',
     messageTimer: 0,
     lastRingAt: -99,
+    chain: 0,             // rings threaded in quick succession
+    lastGain: 0,
+    lastCentre: false,
     prevSide: null,           // which side of the next ring plane we were on
   };
 };
@@ -126,9 +129,17 @@ SKY.updateMission = function updateMission(run, plane, world, dt, events) {
         run.ringsDone += 1;
         run.ringIndex += 1;
         run.prevSide = null;
-        const gained = scoring.ring + (centre ? scoring.ringCentreBonus : 0);
+        // Chain bonus: rings in quick succession pay extra, centre hits
+        // refill the boost meter — threading cleanly keeps you fast.
+        run.chain = run.time - run.lastRingAt < 30 ? run.chain + 1 : 1;
+        const chainBonus = Math.min(200, Math.max(0, run.chain - 1) * 50);
+        const gained = scoring.ring + (centre ? scoring.ringCentreBonus : 0) + chainBonus;
         run.score += gained;
+        run.lastGain = gained;
+        run.lastCentre = centre;
+        if (centre) plane.boost = Math.min(1, plane.boost + 0.3);
         say(run, (centre ? 'Dead centre! +' : 'Ring clear! +') + gained +
+          (run.chain > 1 ? '  chain ×' + run.chain : '') +
           '  (' + run.ringsDone + (kind === 'rings' ? '/12' : '/' + run.mission.ringGoal) + ')');
         cues.push(centre ? 'ringCentre' : 'ring');
         run.lastRingAt = run.time;

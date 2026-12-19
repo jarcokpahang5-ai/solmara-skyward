@@ -60,7 +60,7 @@ SKY.createRenderer = function createRenderer(canvas, world) {
     cam.heading = plane.heading;
     cam.pitch = plane.pitch;
     cam.bank = plane.bank;
-    cam.focal = H * cfg.camera.focal;
+    cam.focal = H * cfg.camera.focal * (1 + SKY.clamp((plane.speed - 68) / 320, 0, 0.09) + (plane.boosting ? 0.035 : 0));
     const shake = plane.shake * Math.sin(time * 47) * 5;
     cam.horizonY = H * cfg.camera.horizon + plane.pitch * cam.focal * 0.52 + shake;
     cam.fx = fx;
@@ -95,7 +95,7 @@ SKY.createRenderer = function createRenderer(canvas, world) {
   function fogMix(dist) {
     return SKY.clamp((dist - cfg.terrain.fogStart) / (cfg.terrain.fogEnd - cfg.terrain.fogStart), 0, 1);
   }
-  const FOG = [247, 205, 160];
+  const FOG = [250, 198, 164];
   function fogged(r, g, b, dist) {
     const t = fogMix(dist) * 0.82;
     return 'rgb(' +
@@ -136,48 +136,105 @@ SKY.createRenderer = function createRenderer(canvas, world) {
   }
 
   function terrainColour(h, slope, wx, wz, dist, time) {
-    const vary = SKY.hash2(Math.floor(wx / 55), Math.floor(wz / 55), world.seed + 9);
+    const vary = SKY.fbm2(wx / 260, wz / 260, world.seed + 9, 3);
     let [r, g, b] = rampColour(h);
-    if (h >= 5 && h < 58 && vary > 0.72) { r += 22; g += 15; b -= 7; } // sunlit fields
-    if (h >= 5 && vary < 0.16) { r -= 13; g -= 10; }                   // shaded woods
-    if (h < 1.2) { const m = 0.96 + vary * 0.07; r *= m; g *= m; b *= m; }
+    if (h >= 5 && h < 58 && vary > 0.58) { const k=(vary-0.58)*90; r += k; g += k*0.62; b -= k*0.3; } // sunlit fields
+    if (h >= 5 && vary < 0.42) { const k=(0.42-vary)*46; r -= k; g -= k*0.75; } // shaded woods
+    if (h < 1.2) {
+      // Calm the sea toward one dawn-teal so underwater relief does not
+      // checkerboard; shallows still glow near the beaches.
+      const calm = h < -6 ? 0.55 : 0.3;
+      r = SKY.lerp(r, 26, calm); g = SKY.lerp(g, 116, calm); b = SKY.lerp(b, 148, calm);
+      const m = 0.97 + vary * 0.05; r *= m; g *= m; b *= m;
+    }
     // Dawn sun from the east: east-facing slopes glow, west slopes cool.
     const shade = SKY.clamp(1 - slope * 0.55, 0.62, 1.22);
     r *= shade; g *= shade; b *= shade * 0.99;
     if (h < 1.2) {
       // Sea glints that twinkle with time.
       const glint = SKY.hash2(Math.floor(wx / 38), Math.floor(wz / 38), world.seed + Math.floor(time * 1.4));
-      if (glint > 0.96) { r += 42; g += 38; b += 26; }
+      if (glint > 0.93) { r += 58; g += 44; b += 22; }
     }
     return fogged(r, g, b, dist);
   }
 
   function drawSky(plane, time) {
-    const grad = ctx.createLinearGradient(0, 0, 0, Math.max(1, cam.horizonY + H * 0.24));
-    grad.addColorStop(0, '#24507e');
-    grad.addColorStop(0.42, '#5d9ec9');
-    grad.addColorStop(0.74, '#a8d3e6');
-    grad.addColorStop(0.94, '#ffd9a0');
-    grad.addColorStop(1, '#ffb27a');
+    const grad = ctx.createLinearGradient(0, 0, 0, Math.max(1, cam.horizonY + H * 0.26));
+    grad.addColorStop(0, '#1d3468');
+    grad.addColorStop(0.34, '#3d6cae');
+    grad.addColorStop(0.58, '#7fb2d4');
+    grad.addColorStop(0.78, '#e8b7b0');
+    grad.addColorStop(0.92, '#ffc98a');
+    grad.addColorStop(1, '#ff9e64');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+
+    // Last stars fading overhead.
+    for (let i = 0; i < 70; i++) {
+      const sx = SKY.hash2(i, 3, world.seed) * W;
+      const sy = SKY.hash2(i, 7, world.seed) * H * 0.34;
+      const tw = 0.25 + 0.55 * Math.abs(Math.sin(time * 0.7 + i * 1.3));
+      ctx.fillStyle = 'rgba(255,246,220,' + (tw * (1 - sy / (H * 0.4))).toFixed(2) + ')';
+      ctx.fillRect(sx, sy, 1.8, 1.8);
+    }
+
+    // Dawn stratus bands: long rose streaks stacked toward the horizon.
+    for (let i = 0; i < 6; i++) {
+      const by = cam.horizonY - H * (0.30 - i * 0.045);
+      const drift = ((time * (3 + i) + i * 260) % (W + 700)) - 350;
+      const bw = W * (0.34 + (i % 3) * 0.13);
+      const band = ctx.createLinearGradient(drift - bw / 2, 0, drift + bw / 2, 0);
+      const warm = i > 3;
+      band.addColorStop(0, 'rgba(255,170,150,0)');
+      band.addColorStop(0.5, warm ? 'rgba(255,176,130,0.5)' : 'rgba(244,190,205,0.34)');
+      band.addColorStop(1, 'rgba(255,170,150,0)');
+      ctx.fillStyle = band;
+      ctx.beginPath();
+      ctx.ellipse(drift, by, bw / 2, 5 + i * 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // The dawn sun sits in the east; it swings across the sky as you turn.
     const sunBearing = Math.PI / 2;
     const rel = SKY.angleDelta(plane.heading, sunBearing);
     if (Math.abs(rel) < 1.9) {
       const sx = W / 2 + Math.tan(rel) * cam.focal * 0.9;
-      const sy = cam.horizonY - H * 0.13;
-      const glow = ctx.createRadialGradient(sx, sy, 4, sx, sy, H * 0.55);
-      glow.addColorStop(0, 'rgba(255,236,190,0.95)');
-      glow.addColorStop(0.12, 'rgba(255,196,110,0.55)');
-      glow.addColorStop(1, 'rgba(255,170,90,0)');
+      const sy = cam.horizonY - H * 0.115;
+      const glow = ctx.createRadialGradient(sx, sy, 4, sx, sy, H * 0.72);
+      glow.addColorStop(0, 'rgba(255,240,196,0.98)');
+      glow.addColorStop(0.10, 'rgba(255,205,120,0.62)');
+      glow.addColorStop(0.38, 'rgba(255,160,105,0.24)');
+      glow.addColorStop(1, 'rgba(255,150,90,0)');
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, W, H);
+      // Soft god-rays fanning from the disc.
+      ctx.save();
+      ctx.translate(sx, sy);
+      for (let i = 0; i < 7; i++) {
+        const a = -0.9 + i * 0.3 + Math.sin(time * 0.11) * 0.02;
+        ctx.rotate(a);
+        const ray = ctx.createLinearGradient(0, 0, H * 0.62, 0);
+        ray.addColorStop(0, 'rgba(255,226,170,0.20)');
+        ray.addColorStop(1, 'rgba(255,226,170,0)');
+        ctx.fillStyle = ray;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(H * 0.62, -H * 0.028);
+        ctx.lineTo(H * 0.62, H * 0.028);
+        ctx.closePath();
+        ctx.fill();
+        ctx.rotate(-a);
+      }
+      ctx.restore();
       ctx.beginPath();
-      ctx.arc(sx, sy, H * 0.035, 0, Math.PI * 2);
-      ctx.fillStyle = '#fff3cf';
+      ctx.arc(sx, sy, H * 0.042, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff6d8';
       ctx.fill();
+      ctx.beginPath();
+      ctx.arc(sx, sy, H * 0.058, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,214,150,0.55)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
     }
 
     // A few high birds, wheeling over the water.
@@ -198,8 +255,8 @@ SKY.createRenderer = function createRenderer(canvas, world) {
   function drawTerrain(time) {
     // Camera-space strips: rows grow geometrically with distance, columns
     // fan across the view. Far rows first so near ground paints over.
-    const ROWS = 66;
-    const COLS = 98;
+    const ROWS = 82;
+    const COLS = 124;
     const halfFovTan = (W / 2) / cam.focal + 0.22;
     const rowDist = [];
     for (let i = 0; i <= ROWS; i++) {
@@ -378,13 +435,38 @@ SKY.createRenderer = function createRenderer(canvas, world) {
       pts.push(p);
     }
     const pulse = isNext ? 0.72 + 0.28 * Math.sin(time * 4.2) : 1;
+    if (isNext && !ring.passed) {
+      // Light pillar so the next objective reads from across the strait.
+      const top = project(ring.x, ring.y + 260, ring.z);
+      const bot = project(ring.x, Math.max(0, ring.y - 190), ring.z);
+      if (top && bot) {
+        const beamW = SKY.clamp(centre.scale * ring.radius * 0.55, 3, 46);
+        const beam = ctx.createLinearGradient(0, top.y, 0, bot.y);
+        beam.addColorStop(0, 'rgba(255,196,110,0)');
+        beam.addColorStop(0.55, 'rgba(255,196,110,' + (0.16 + 0.07 * Math.sin(time * 4.2)).toFixed(2) + ')');
+        beam.addColorStop(1, 'rgba(255,170,90,0)');
+        ctx.fillStyle = beam;
+        ctx.fillRect(centre.x - beamW / 2, top.y, beamW, bot.y - top.y);
+      }
+      // Sparkles orbiting the hoop.
+      for (let i = 0; i < 10; i++) {
+        const a = time * 1.6 + (i / 10) * Math.PI * 2;
+        const px = centre.x + Math.cos(a) * centre.scale * ring.radius * 1.12;
+        const py = centre.y + Math.sin(a) * centre.scale * ring.radius * 1.12;
+        const tw = 0.4 + 0.6 * Math.abs(Math.sin(time * 3 + i * 2.2));
+        ctx.beginPath();
+        ctx.arc(px, py, SKY.clamp(centre.scale * 1.3, 1.2, 4.5) * tw, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,232,180,' + (0.75 * tw).toFixed(2) + ')';
+        ctx.fill();
+      }
+    }
     let colour;
     if (ring.passed) colour = 'rgba(94,220,150,0.5)';
     else if (isNext) colour = 'rgba(255,180,84,' + pulse.toFixed(2) + ')';
     else colour = 'rgba(46,196,182,0.62)';
     if (isNext && !ring.passed) {
       // Soft disc so the hoop reads as a target, not a wire.
-      poly(pts, 'rgba(255,196,110,0.10)');
+      poly(pts, 'rgba(255,196,110,0.16)');
     }
     ctx.beginPath();
     pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
@@ -584,20 +666,35 @@ SKY.createRenderer = function createRenderer(canvas, world) {
     const s = Math.min(p.scale * cloud.size, 300);
     if (s < 6) return;
     const rng = SKY.makeRng(Math.floor(cloud.seed));
-    ctx.fillStyle = 'rgba(255,250,242,0.76)';
-    for (let i = 0; i < cloud.puffs; i++) {
-      const ox = (rng() - 0.5) * s * 1.35;
-      const oy = (rng() - 0.5) * s * 0.3;
-      const r = s * (0.18 + rng() * 0.17);
+    const puffs = [];
+    for (let i = 0; i < cloud.puffs + 3; i++) {
+      puffs.push({
+        ox: (rng() - 0.5) * s * 1.5,
+        oy: (rng() - 0.5) * s * 0.34 - Math.abs(rng() - 0.5) * s * 0.16,
+        r: s * (0.20 + rng() * 0.20),
+      });
+    }
+    // Cool shadow belly first, offset down-sun.
+    ctx.fillStyle = 'rgba(150,140,175,0.42)';
+    for (const pf of puffs) {
       ctx.beginPath();
-      ctx.ellipse(p.x + ox, p.y + oy, r * 1.45, r * 0.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(p.x + pf.ox + s * 0.03, p.y + pf.oy + s * 0.10, pf.r * 1.35, pf.r * 0.72, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Warm underlight from the dawn.
-    ctx.fillStyle = 'rgba(255,196,140,0.35)';
-    ctx.beginPath();
-    ctx.ellipse(p.x, p.y + s * 0.13, s * 0.62, s * 0.13, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Warm rose mid-layer catching the dawn.
+    ctx.fillStyle = 'rgba(255,205,180,0.62)';
+    for (const pf of puffs) {
+      ctx.beginPath();
+      ctx.ellipse(p.x + pf.ox, p.y + pf.oy + s * 0.045, pf.r * 1.3, pf.r * 0.74, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Bright crowns.
+    ctx.fillStyle = 'rgba(255,252,246,0.88)';
+    for (const pf of puffs) {
+      ctx.beginPath();
+      ctx.ellipse(p.x + pf.ox - s * 0.02, p.y + pf.oy - s * 0.035, pf.r * 1.18, pf.r * 0.68, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   function drawShadow(plane) {
@@ -619,11 +716,13 @@ SKY.createRenderer = function createRenderer(canvas, world) {
 
   // The aircraft: a little dawn-patrol monoplane seen from behind-above,
   // banking and pitching with the controls, prop a translucent blur.
-  function drawPlane(plane, time, particles) {
+  function drawPlane(plane, time, particles, opts) {
+    const offY = (opts && opts.offsetY) || 0;
+    const planeScale = (opts && opts.scale) || 1;
     const unit = H / 800;
     const cx = W / 2;
-    const cy = H * 0.635 - plane.pitch * H * 0.055 + Math.sin(time * 2.1) * 1.6 * unit;
-    const span = 300 * unit;             // wingtip to wingtip
+    const cy = H * 0.635 + offY - plane.pitch * H * 0.055 + Math.sin(time * 2.1) * 1.6 * unit;
+    const span = 300 * unit * planeScale; // wingtip to wingtip
     const bankVis = plane.bank * 0.92;
     const pitchSquash = 1 - Math.abs(plane.pitch) * 0.34;
 
@@ -652,7 +751,7 @@ SKY.createRenderer = function createRenderer(canvas, world) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(bankVis);
-    ctx.scale(1, pitchSquash);
+    ctx.scale(planeScale, pitchSquash * planeScale);
 
     const cream = '#f6ead2';
     const creamShade = '#dcc9a4';
@@ -911,7 +1010,43 @@ SKY.createRenderer = function createRenderer(canvas, world) {
     ctx.stroke();
   }
 
-  // Full scene. `view` carries plane, run, time and the particle pool.
+  // Boost speed-lines + vignette; a red pulse while stalled.
+  function drawSpeedFx(plane, time) {
+    const speedK = SKY.clamp((plane.speed - 74) / 46, 0, 1);
+    const k = plane.boosting ? Math.max(0.55, speedK) : speedK * 0.7;
+    if (k > 0.03 && !plane.onGround) {
+      const cx = W / 2;
+      const cy = H * 0.46;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 34; i++) {
+        const a = SKY.hash2(i, Math.floor(time * 9), world.seed + 31) * Math.PI * 2;
+        const r0 = (0.30 + SKY.hash2(i, 5, world.seed) * 0.34) * Math.max(W, H) * 0.62;
+        const len = (26 + SKY.hash2(i, 9, world.seed) * 60) * k;
+        const x0 = cx + Math.cos(a) * r0;
+        const y0 = cy + Math.sin(a) * r0 * 0.72;
+        ctx.strokeStyle = 'rgba(255,250,238,' + (0.34 * k).toFixed(2) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x0 + Math.cos(a) * len, y0 + Math.sin(a) * len * 0.72);
+        ctx.stroke();
+      }
+      const vg = ctx.createRadialGradient(cx, cy, Math.min(W, H) * 0.34, cx, cy, Math.max(W, H) * 0.72);
+      vg.addColorStop(0, 'rgba(20,30,60,0)');
+      vg.addColorStop(1, 'rgba(20,30,60,' + (0.30 * k).toFixed(2) + ')');
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, W, H);
+    }
+    if (plane.stalled) {
+      const pulse = 0.16 + 0.10 * Math.sin(time * 9);
+      const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.7);
+      vg.addColorStop(0, 'rgba(200,40,30,0)');
+      vg.addColorStop(1, 'rgba(200,40,30,' + pulse.toFixed(2) + ')');
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
   function draw(view) {
     const plane = view.plane;
     const time = view.time;
@@ -959,7 +1094,8 @@ SKY.createRenderer = function createRenderer(canvas, world) {
     for (const o of clouds) drawCloud(o.c, time);
 
     if (view.particles) view.particles.draw(ctx);
-    drawPlane(plane, time, view.particles);
+    drawPlane(plane, time, view.particles, view);
+    drawSpeedFx(plane, time);
   }
 
   return {
@@ -986,6 +1122,7 @@ SKY.createParticles = function createParticles() {
         size: opts.size || 4,
         growth: opts.growth || 10,
         colour: opts.colour || 'rgba(255,255,255,',
+        streak: !!opts.streak,
         alpha: opts.alpha || 0.4,
         gravity: opts.gravity || 0,
       });
@@ -993,16 +1130,17 @@ SKY.createParticles = function createParticles() {
     burst(x, y, count, colour) {
       for (let i = 0; i < count; i++) {
         const a = Math.random() * Math.PI * 2;
-        const sp = 40 + Math.random() * 150;
+        const sp = 60 + Math.random() * 230;
         this.spawn(x, y, {
           vx: Math.cos(a) * sp,
-          vy: Math.sin(a) * sp - 30,
-          life: 0.7 + Math.random() * 0.5,
-          size: 3 + Math.random() * 4,
-          growth: 4,
+          vy: Math.sin(a) * sp - 36,
+          life: 0.65 + Math.random() * 0.55,
+          size: 2.6 + Math.random() * 3.6,
+          growth: 3,
           colour: colour || 'rgba(255,214,140,',
-          alpha: 0.85,
-          gravity: 120,
+          alpha: 0.9,
+          gravity: 130,
+          streak: i % 2 === 0,
         });
       }
     },
@@ -1020,10 +1158,20 @@ SKY.createParticles = function createParticles() {
     draw(ctx) {
       for (const p of pool) {
         const t = 1 - p.age / p.life;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, Math.max(0.6, p.size), 0, Math.PI * 2);
-        ctx.fillStyle = p.colour + (p.alpha * t).toFixed(3) + ')';
-        ctx.fill();
+        if (p.streak) {
+          ctx.strokeStyle = p.colour + (p.alpha * t).toFixed(3) + ')';
+          ctx.lineWidth = Math.max(1, p.size * 0.55);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(p.x - p.vx * 0.045, p.y - p.vy * 0.045);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(0.6, p.size), 0, Math.PI * 2);
+          ctx.fillStyle = p.colour + (p.alpha * t).toFixed(3) + ')';
+          ctx.fill();
+        }
       }
     },
     clear() { pool.length = 0; },

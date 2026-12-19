@@ -28,6 +28,8 @@
     run: null,
     time: 0,
     edgeWarning: false,
+    popups: [],
+    flash: 0,
     shotMode: shot || '',
     frame: 0,
   };
@@ -61,6 +63,8 @@
       game.plane.y = world.runway.elevation + 1.6;
     }
     particles.clear();
+    game.popups = [];
+    game.flash = 0;
     game.screen = 'flying';
     game.edgeWarning = false;
     announce(mission.name + '. ' + mission.goal + '.');
@@ -101,11 +105,11 @@
         const p = game.plane;
         // Banked over the strait at dawn, Ember Isle and the next ring
         // dead ahead, coast and sailboats below.
-        p.x = ring.x - Math.sin(ring.heading) * 370;
-        p.z = ring.z - Math.cos(ring.heading) * 370;
-        p.y = ring.y + 14;
-        p.heading = ring.heading; p.bank = 0.3; p.pitch = 0.04;
-        p.speed = 64; p.throttle = 0.68; p.fuel = 82;
+        p.x = ring.x - Math.sin(ring.heading) * 272;
+        p.z = ring.z - Math.cos(ring.heading) * 272;
+        p.y = ring.y + 10;
+        p.heading = ring.heading + 0.17; p.bank = 0.38; p.pitch = 0.04;
+        p.speed = 72; p.throttle = 0.72; p.fuel = 82;
         game.run.score = 750;
         game.run.ringsDone = 1;
         game.run.ringIndex = 1;
@@ -114,14 +118,26 @@
         world.rings[0].passed = true;
         game.run.message = 'Dead centre! +750  (1/12)';
         game.run.messageTimer = 99;
+        game.popups = [{ text: '+750', sub: 'DEAD CENTRE', colour: '#ffd98a', age: 0.32, life: 1.6 }];
+        game.flash = 0.16;
+        for (let i = 0; i < 46; i++) {
+          const a = (i / 46) * Math.PI * 2;
+          const sp = 70 + (i % 5) * 34;
+          particles.spawn(640 + Math.cos(a) * 26, 330 + Math.sin(a) * 20, {
+            vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 24,
+            life: 1.1, size: 3.2, growth: 3,
+            colour: i % 3 ? 'rgba(255,214,140,' : 'rgba(140,255,190,',
+            alpha: 0.9, gravity: 90, streak: i % 2 === 0,
+          });
+        }
       },
       // Threading the slalom: next ring dead ahead, more hoops beyond.
       rings() {
         startMission(0);
         const ring = world.rings[2];
         const p = game.plane;
-        p.x = ring.x - Math.sin(ring.heading) * 330;
-        p.z = ring.z - Math.cos(ring.heading) * 330;
+        p.x = ring.x - Math.sin(ring.heading) * 285;
+        p.z = ring.z - Math.cos(ring.heading) * 285;
         p.y = ring.y + 6;
         p.heading = ring.heading; p.bank = -0.16; p.pitch = 0.01;
         p.speed = 71; p.throttle = 0.74; p.fuel = 76;
@@ -250,6 +266,9 @@
       if (ring.flash > 0) ring.flash = Math.max(0, ring.flash - dt * 0.9);
     }
     particles.update(dt);
+    for (const pop of game.popups) pop.age += dt;
+    game.popups = game.popups.filter((pop) => pop.age < pop.life);
+    game.flash = Math.max(0, game.flash - dt * 1.5);
 
     if (game.screen !== 'flying') {
       audio.update(game.plane || titlePlane(game.time), false);
@@ -268,15 +287,22 @@
 
     const cues = SKY.updateMission(run, plane, world, dt, events);
     for (const cue of cues) {
-      if (cue === 'ring') {
-        audio.ring(false);
-        burstAtObjective();
-      } else if (cue === 'ringCentre') {
-        audio.ring(true);
-        burstAtObjective();
+      if (cue === 'ring' || cue === 'ringCentre') {
+        const centre = cue === 'ringCentre';
+        audio.ring(centre);
+        burstAtObjective(centre);
+        game.flash = centre ? 0.34 : 0.2;
+        game.popups.push({
+          text: '+' + run.lastGain,
+          sub: centre ? 'DEAD CENTRE' : run.chain > 1 ? 'CHAIN ×' + run.chain : '',
+          colour: centre ? '#ffd98a' : '#a8f0c8',
+          age: 0, life: 1.5,
+        });
       } else if (cue === 'warn') audio.warn();
-      else if (cue === 'touchdown') audio.touchdown(plane.touchdownSink > 6);
-      else if (cue === 'crash') { audio.crash(); smokeBurst(); }
+      else if (cue === 'touchdown') {
+        audio.touchdown(plane.touchdownSink > 6);
+        if (plane.touchdownSink > 5.5) plane.shake = Math.min(1, plane.shake + 0.55);
+      } else if (cue === 'crash') { audio.crash(); smokeBurst(); plane.shake = 1; }
       else if (cue === 'splash') audio.splash();
       else if (cue === 'success') audio.success();
       else if (cue === 'fail') audio.fail();
@@ -291,9 +317,10 @@
     }
   }
 
-  function burstAtObjective() {
+  function burstAtObjective(centre) {
     const { W, H } = renderer.size;
-    particles.burst(W / 2, H * 0.42, 42, 'rgba(255,214,140,');
+    particles.burst(W / 2, H * 0.42, centre ? 72 : 48, 'rgba(255,214,140,');
+    particles.burst(W / 2, H * 0.42, centre ? 36 : 20, 'rgba(140,255,190,');
   }
   function smokeBurst() {
     const { W, H } = renderer.size;
@@ -319,17 +346,21 @@
     const plane = inFlight && game.plane ? game.plane : titlePlane(game.time);
     const objective = game.run && inFlight ? SKY.objectivePoint(game.run, world) : null;
 
+    const onTitle = game.screen === 'title' || (game.screen === 'help' && game.helpReturn === 'title');
     renderer.draw({
       plane,
       time: game.time,
       particles,
       nextRing: objective && objective.ring ? objective.ring : null,
       crate: game.run && game.run.fallingCrate ? game.run.fallingCrate : null,
+      offsetY: onTitle ? size.H * 0.245 : 0,
+      scale: onTitle ? 0.72 : 1,
     });
 
     if (game.screen === 'title') {
       hud.drawTitle({
         size,
+        time: game.time,
         missions: SKY.MISSIONS,
         selected: game.selected,
         unlocked: game.unlocked,
@@ -337,7 +368,7 @@
       });
     } else if (game.screen === 'help') {
       if (inFlight) {
-        hud.drawFlight({ size, plane, run: game.run, objective, time: game.time, muted: audio.muted, edgeWarning: false });
+        hud.drawFlight({ size, plane, run: game.run, objective, time: game.time, muted: audio.muted, edgeWarning: false, popups: game.popups, flash: game.flash });
       }
       hud.drawHelp({ size });
     } else {
@@ -349,6 +380,8 @@
         time: game.time,
         muted: audio.muted,
         edgeWarning: game.edgeWarning,
+        popups: game.popups,
+        flash: game.flash,
       });
       if (game.screen === 'paused') hud.drawPause({ size });
       if (game.screen === 'debrief') {
@@ -380,7 +413,9 @@
       game.time += dt;
       game.frame += 1;
       if (game.plane) game.plane.propAngle += dt * 30;
-      particles.update(dt);
+      particles.update(dt * 0.35);
+      for (const pop of game.popups) pop.age += dt * 0.35;
+      game.flash = Math.max(0, game.flash - dt * 0.5);
       draw();
       shotFrames += 1;
       if (shotFrames >= 12) window.__shotReady = true;

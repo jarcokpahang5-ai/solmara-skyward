@@ -264,26 +264,51 @@ SKY.createHud = function createHud(canvas, world) {
     ctx.restore();
   }
 
-  function objectiveArrow(W, H, plane, objective) {
+  function objectiveArrow(W, H, plane, objective, time) {
     if (!objective) return;
     const nav = SKY.navTo(plane, objective.x, objective.y, objective.z);
     const cx = W / 2;
-    const cy = H * 0.30;
+    const cy = H * 0.295;
+    const pulse = 0.5 + 0.5 * Math.sin((time || 0) * 4.2);
+    // Pulsing halo so the eye lands here first.
+    ctx.beginPath();
+    ctx.arc(cx, cy, 24 + pulse * 5, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,196,110,' + (0.35 + pulse * 0.4).toFixed(2) + ')';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 21, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(13,28,40,0.45)';
+    ctx.fill();
     // Arrow points toward the objective relative to the nose.
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(nav.relative);
     ctx.beginPath();
-    ctx.moveTo(0, -17);
-    ctx.lineTo(11, 9);
-    ctx.lineTo(0, 3);
-    ctx.lineTo(-11, 9);
+    ctx.moveTo(0, -19);
+    ctx.lineTo(12.5, 10);
+    ctx.lineTo(0, 3.5);
+    ctx.lineTo(-12.5, 10);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(255,180,84,0.95)';
+    ctx.fillStyle = '#ffb454';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(16,32,46,0.8)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(16,32,46,0.85)';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
+    // Chevrons marching toward the objective.
+    for (let i = 0; i < 2; i++) {
+      const off = 26 + ((time || 0) * 26 + i * 13) % 26;
+      ctx.globalAlpha = 0.75 - off / 70;
+      ctx.beginPath();
+      ctx.moveTo(-8, -off + 6);
+      ctx.lineTo(0, -off);
+      ctx.lineTo(8, -off + 6);
+      ctx.strokeStyle = '#ffd98a';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
     ctx.restore();
     const distText = nav.groundDistance >= 1000
       ? (nav.groundDistance / 1000).toFixed(1) + ' km'
@@ -332,7 +357,7 @@ SKY.createHud = function createHud(canvas, world) {
       plane.boosting ? 'BURN' : Math.round(plane.boost * 100) + '%', false);
 
     minimap(W, plane, run, state.objective);
-    objectiveArrow(W, H, plane, state.objective);
+    objectiveArrow(W, H, plane, state.objective, state.time);
 
     // Mission banner and score, top-left.
     if (run) {
@@ -341,7 +366,7 @@ SKY.createHud = function createHud(canvas, world) {
       const left = Math.max(0, run.mission.timeLimit - run.time);
       text('Score ' + fmt.score(run.score) + '   ·   ' + fmt.time(left) + ' left', 38, 60, 16.5, '#fff7e8', 'left', 700);
       let progress = '';
-      if (run.mission.kind === 'rings') progress = 'Rings ' + run.ringsDone + ' / 12';
+      if (run.mission.kind === 'rings') progress = 'Rings ' + run.ringsDone + ' / 12' + (run.chain > 1 ? '   ·   chain ×' + run.chain : '');
       else if (run.mission.kind === 'cargo') progress = 'Crates ' + run.cratesLeft + ' in the bay';
       else progress = run.ringsDone < run.mission.ringGoal
         ? 'Patrol rings ' + run.ringsDone + ' / ' + run.mission.ringGoal
@@ -375,9 +400,67 @@ SKY.createHud = function createHud(canvas, world) {
       text(warn[0], W / 2, y + 1, 16.5, warn[1], 'center', 800);
     });
 
-    // Controls reminder, bottom-right, small and out of the way.
-    text('↑↓ pitch · ←→/AD roll · W/S throttle · Space boost · B drop · P pause · H help',
-      W - 22, H - 20, 12.5, 'rgba(255,247,232,0.72)', 'right', 600);
+    // Score popups float up from the hoop and fade.
+    if (state.popups) {
+      for (const pop of state.popups) {
+        const t = pop.age / pop.life;
+        const scale = t < 0.18 ? 0.6 + (t / 0.18) * 0.55 : 1.15 - (t - 0.18) * 0.18;
+        ctx.save();
+        ctx.globalAlpha = t > 0.7 ? 1 - (t - 0.7) / 0.3 : 1;
+        ctx.translate(W / 2, H * 0.475 - t * H * 0.10);
+        ctx.scale(scale, scale);
+        ctx.font = '900 40px "Avenir Next", "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = 'rgba(16,32,46,0.75)';
+        ctx.strokeText(pop.text, 0, 0);
+        ctx.fillStyle = pop.colour || '#ffd98a';
+        ctx.fillText(pop.text, 0, 0);
+        if (pop.sub) {
+          ctx.font = '800 17px "Avenir Next", "Segoe UI", system-ui, sans-serif';
+          ctx.lineWidth = 5;
+          ctx.strokeText(pop.sub, 0, 32);
+          ctx.fillStyle = '#fff7e8';
+          ctx.fillText(pop.sub, 0, 32);
+        }
+        ctx.restore();
+      }
+    }
+    // Warm flash the instant a ring is threaded.
+    if (state.flash > 0.01) {
+      ctx.fillStyle = 'rgba(255,214,150,' + (state.flash * 0.55).toFixed(3) + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Onboarding chips for the first seconds of a sortie, then gone.
+    if (run && run.time < 11 && !run.finished) {
+      const fade = run.time > 9 ? (11 - run.time) / 2 : Math.min(1, run.time / 0.6);
+      const chips = run.mission.kind === 'patrol'
+        ? [['W', 'throttle up'], ['↑', 'climb'], ['← →', 'bank & turn'], ['SPACE', 'boost']]
+        : run.mission.kind === 'cargo'
+          ? [['↑ ↓', 'pitch'], ['← →', 'bank & turn'], ['B', 'drop crate'], ['W / S', 'throttle']]
+          : [['↑ ↓', 'pitch'], ['← →', 'bank & turn'], ['SPACE', 'boost'], ['◎', 'follow the arrow']];
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, fade);
+      const chipW = 168;
+      const totalW = chipW * chips.length + 14 * (chips.length - 1);
+      let chipX = W / 2 - totalW / 2;
+      const chipY = H - 64;
+      chips.forEach(([key, label]) => {
+        glassPanel(chipX, chipY, chipW, 44, 11);
+        text(key, chipX + 16, chipY + 23, 16, '#ffb454', 'left', 900);
+        text(label, chipX + chipW - 14, chipY + 23, 14.5, '#fff7e8', 'right', 700);
+        chipX += chipW + 14;
+      });
+      ctx.restore();
+    }
+
+    // Controls reminder, bottom-right (hidden while onboarding chips show).
+    if (!run || run.time >= 11) {
+      text('↑↓ pitch · ←→/AD roll · W/S throttle · Space boost · B drop · P pause · H help',
+        W - 22, H - 20, 12.5, 'rgba(255,247,232,0.72)', 'right', 600);
+    }
     if (state.muted) text('MUTED (M)', W - 22, H - 42, 12.5, '#ffb454', 'right', 700);
   }
 
@@ -388,12 +471,55 @@ SKY.createHud = function createHud(canvas, world) {
 
   function drawTitle(state) {
     const { W, H } = state.size;
-    dim(W, H, 0.36);
+    // Gentle top/bottom vignette instead of a flat dim: the dawn stays alive.
+    const vg = ctx.createLinearGradient(0, 0, 0, H);
+    vg.addColorStop(0, 'rgba(10,22,44,0.42)');
+    vg.addColorStop(0.42, 'rgba(10,22,44,0.10)');
+    vg.addColorStop(1, 'rgba(10,22,44,0.38)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, W, H);
     const cx = W / 2;
-    text('SOLMARA SKYWARD', cx, H * 0.145, Math.min(74, W * 0.062), '#fff7e8', 'center', 900);
-    text('—  D A W N   P A T R O L  —', cx, H * 0.145 + 52, 21, '#ffb454', 'center', 700);
+    const titleSize = Math.min(82, W * 0.068);
+    ctx.save();
+    ctx.font = '900 ' + titleSize + 'px "Avenir Next", "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(8,18,36,0.65)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 5;
+    const titleGrad = ctx.createLinearGradient(0, H * 0.145 - titleSize / 2, 0, H * 0.145 + titleSize / 2);
+    titleGrad.addColorStop(0, '#fffdf4');
+    titleGrad.addColorStop(0.62, '#ffe9c4');
+    titleGrad.addColorStop(1, '#ffb454');
+    ctx.fillStyle = titleGrad;
+    ctx.fillText('SOLMARA SKYWARD', cx, H * 0.145);
+    ctx.restore();
+    // Winged sun badge between masthead and subtitle.
+    const badgeY = H * 0.145 + 44;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,214,150,0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    for (const sgn of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(cx + sgn * 20, badgeY + i * 6 - 4);
+        ctx.quadraticCurveTo(cx + sgn * (64 + i * 16), badgeY - 10 + i * 7, cx + sgn * (118 + i * 22), badgeY + 2 + i * 6);
+        ctx.stroke();
+      }
+    }
+    ctx.beginPath();
+    ctx.arc(cx, badgeY, 13, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffb454';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, badgeY, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff3cf';
+    ctx.fill();
+    ctx.restore();
+    text('—  D A W N   P A T R O L  —', cx, H * 0.145 + 82, 21, '#ffb454', 'center', 700);
     text('Three sorties over a waking archipelago. Thread the rings, drop the crates, bring her home.',
-      cx, H * 0.145 + 86, 16.5, 'rgba(255,247,232,0.92)', 'center', 600);
+      cx, H * 0.145 + 112, 16.5, 'rgba(255,247,232,0.92)', 'center', 600);
 
     // Mission cards.
     const cardW = Math.min(330, W * 0.29);
@@ -406,28 +532,52 @@ SKY.createHud = function createHud(canvas, world) {
       const x = startX + i * (cardW + gap);
       const selected = state.selected === i;
       const unlocked = state.unlocked > i;
-      panel(x, cardY, cardW, cardH, 16);
-      ctx.fillStyle = selected ? 'rgba(24,52,72,0.92)' : 'rgba(13,28,40,0.78)';
+      const lift = selected ? -8 : 0;
+      ctx.save();
+      if (selected) {
+        ctx.shadowColor = 'rgba(255,180,84,0.55)';
+        ctx.shadowBlur = 26;
+        ctx.shadowOffsetY = 6;
+      }
+      panel(x, cardY + lift, cardW, cardH, 16);
+      ctx.fillStyle = selected ? 'rgba(26,56,78,0.94)' : 'rgba(13,28,40,0.78)';
       ctx.fill();
+      ctx.restore();
+      panel(x, cardY + lift, cardW, cardH, 16);
       ctx.strokeStyle = selected ? '#ffb454' : 'rgba(255,214,150,0.35)';
       ctx.lineWidth = selected ? 3 : 1.4;
       ctx.stroke();
-      text(String(i + 1), x + 30, cardY + 34, 30, selected ? '#ffb454' : 'rgba(255,247,232,0.6)', 'center', 900);
-      text(mission.name.split('·')[1].trim(), x + 58, cardY + 34, 19, '#fff7e8', 'left', 800);
-      wrapText(mission.brief, x + 22, cardY + 72, cardW - 44, 19, 14.5, 'rgba(255,247,232,0.88)');
+      // Accent stripe in the sortie's colour.
+      const accents = ['#ffb454', '#2ec4b6', '#ff6b57'];
+      ctx.save();
+      panel(x, cardY + lift, cardW, cardH, 16);
+      ctx.clip();
+      ctx.fillStyle = accents[i];
+      ctx.fillRect(x, cardY + lift, cardW, 6);
+      ctx.restore();
+      text(String(i + 1), x + 30, cardY + lift + 38, 30, selected ? '#ffb454' : 'rgba(255,247,232,0.6)', 'center', 900);
+      text(mission.name.split('·')[1].trim(), x + 58, cardY + lift + 38, 19, '#fff7e8', 'left', 800);
+      wrapText(mission.brief, x + 22, cardY + lift + 76, cardW - 44, 19, 14.5, 'rgba(255,247,232,0.88)');
       const best = state.best[mission.id];
       const foot = !unlocked
         ? 'Finish the previous sortie to unlock'
         : best
           ? 'Best ' + fmt.score(best.score) + ' · Grade ' + best.grade
           : 'Not flown yet';
-      text(foot, x + 22, cardY + cardH - 24, 13.5, unlocked ? '#7ed491' : 'rgba(255,247,232,0.55)', 'left', 700);
-      if (!unlocked) text('🔒', x + cardW - 30, cardY + 34, 20, '#fff7e8', 'center', 700);
+      text(foot, x + 22, cardY + lift + cardH - 24, 13.5, unlocked ? '#7ed491' : 'rgba(255,247,232,0.55)', 'left', 700);
+      if (!unlocked) text('🔒', x + cardW - 30, cardY + lift + 38, 20, '#fff7e8', 'center', 700);
     });
 
     const helpY = cardY + cardH + 46;
     glassPanel(cx - Math.min(470, W * 0.44), helpY - 30, Math.min(940, W * 0.88), 118, 14);
-    text('Press 1 / 2 / 3 or ← → to choose · ENTER to take off', cx, helpY, 18, '#fff7e8', 'center', 800);
+    const ctaPulse = 0.5 + 0.5 * Math.sin((state.time || 0) * 3.4);
+    panel(cx - 252, helpY - 21, 504, 42, 21);
+    ctx.fillStyle = 'rgba(255,180,84,' + (0.20 + ctaPulse * 0.16).toFixed(2) + ')';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,196,110,' + (0.55 + ctaPulse * 0.45).toFixed(2) + ')';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    text('1 / 2 / 3 or ← → to choose  ·  ENTER to take off ✈', cx, helpY + 1, 18, '#ffe9b8', 'center', 800);
     text('↑ ↓ pitch (Up climbs) · ← → or A D roll · W / S throttle · SPACE boost · B drop crate',
       cx, helpY + 32, 15, 'rgba(255,247,232,0.88)', 'center', 600);
     text('P pause · R restart sortie · H help · M mute · hold mouse to steer',

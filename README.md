@@ -27,7 +27,10 @@ seeded and deterministic).
 ## The three sorties
 
 1. **Ring Slalom** — thread all 12 dawn rings around the islands against
-   the clock. Dead-centre hits pay a bonus.
+   the clock. Dead-centre hits pay a bonus and refill the boost meter;
+   rings threaded in quick succession build a chain bonus. A light pillar
+   and sparkles mark the next hoop, and control hints ride along for the
+   first seconds of every sortie.
 2. **Cargo Drop** — carry three crates of medical supplies to the painted
    target on Tidewater. The crate keeps your momentum and drifts under a
    parachute, so low and slow drops truest — but mind the hills.
@@ -76,7 +79,9 @@ projected as camera-space strips with a dawn colour ramp; the aircraft,
 rings, runway, trees, houses, lighthouse, sailboats and clouds are all
 drawn through the same projection. Sound is fully procedural WebAudio:
 engine hum that follows the throttle, wind that follows the airspeed,
-ring chimes, touchdown thuds and a small victory jingle.
+ring chimes with a whoosh through the hoop, touchdown thuds and a small
+victory jingle. Boosting kicks the view wider with speed lines; stalling
+pulses the edges red.
 
 ```
 game/

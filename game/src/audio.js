@@ -129,6 +129,8 @@ SKY.createAudio = function createAudio() {
     ring(centre) {
       tone(centre ? 1180 : 880, 0.34, 'sine', 0.2);
       tone(centre ? 1760 : 1320, 0.42, 'sine', 0.14, 0.07);
+      if (centre) tone(2349, 0.5, 'sine', 0.09, 0.14);
+      tone(1560, 0.28, 'triangle', 0.05, 0, 620); // whoosh through the hoop
     },
     click() { tone(660, 0.07, 'triangle', 0.1); },
     warn() { tone(392, 0.16, 'square', 0.05); tone(392, 0.16, 'square', 0.05, 0.2); },
